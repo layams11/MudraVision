@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { SupportedMudraId } from '../mudras/asamyutaCatalog';
 
 interface MudraIllustrationProps {
@@ -9,13 +10,13 @@ interface MudraIllustrationProps {
 /**
  * Minimalist geometric wireframe SVG diagrams depicting each of the 18 Asamyuta Hastas.
  */
-export function MudraIllustration({
+export const MudraIllustration = memo(function MudraIllustration({
   mudraId,
   active = false,
   size = 34,
 }: MudraIllustrationProps) {
-  const stroke = active ? '#32F5C8' : '#CBD5E1';
-  const accent = active ? '#32F5C8' : '#94A3B8';
+  const stroke = active ? '#2EE6B8' : '#CBD5E1';
+  const accent = active ? '#2EE6B8' : '#8B95A5';
 
   const renderPosture = () => {
     switch (mudraId) {
@@ -172,4 +173,4 @@ export function MudraIllustration({
       {renderPosture()}
     </svg>
   );
-}
+});

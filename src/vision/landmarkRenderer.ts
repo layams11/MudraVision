@@ -4,9 +4,9 @@ import type { DetectedHandData, OverlayRenderOptions } from '../types/vision';
 
 interface HandPalette {
   connectorStroke: string;
-  glowColor: string;
+  haloStroke: string;
   jointFill: string;
-  jointStroke: string;
+  jointHalo: string;
   selectedRing: string;
   labelBg: string;
   labelText: string;
@@ -15,27 +15,27 @@ interface HandPalette {
 }
 
 const TURQUOISE_HAND_PALETTE: HandPalette = {
-  connectorStroke: 'rgba(50, 245, 200, 0.92)',
-  glowColor: 'rgba(50, 245, 200, 0.58)',
-  jointFill: '#C7FFF1',
-  jointStroke: '#32F5C8',
+  connectorStroke: 'rgba(46, 230, 184, 0.94)',
+  haloStroke: 'rgba(46, 230, 184, 0.22)',
+  jointFill: '#DCFFF6',
+  jointHalo: 'rgba(46, 230, 184, 0.28)',
   selectedRing: '#FFFFFF',
-  labelBg: 'rgba(11, 14, 19, 0.84)',
-  labelText: '#C7FFF1',
-  pinchActiveStroke: '#32F5C8',
-  pinchNearStroke: 'rgba(50, 245, 200, 0.48)',
+  labelBg: 'rgba(9, 12, 18, 0.9)',
+  labelText: '#DCFFF6',
+  pinchActiveStroke: '#2EE6B8',
+  pinchNearStroke: 'rgba(46, 230, 184, 0.42)',
 };
 
 const CORAL_HAND_PALETTE: HandPalette = {
-  connectorStroke: 'rgba(255, 122, 89, 0.92)',
-  glowColor: 'rgba(255, 122, 89, 0.58)',
-  jointFill: '#FFD8CC',
-  jointStroke: '#FF7A59',
+  connectorStroke: 'rgba(255, 122, 89, 0.94)',
+  haloStroke: 'rgba(255, 122, 89, 0.22)',
+  jointFill: '#FFE0D6',
+  jointHalo: 'rgba(255, 122, 89, 0.28)',
   selectedRing: '#FFFFFF',
-  labelBg: 'rgba(11, 14, 19, 0.84)',
-  labelText: '#FFD8CC',
+  labelBg: 'rgba(9, 12, 18, 0.9)',
+  labelText: '#FFE0D6',
   pinchActiveStroke: '#FF7A59',
-  pinchNearStroke: 'rgba(255, 122, 89, 0.48)',
+  pinchNearStroke: 'rgba(255, 122, 89, 0.42)',
 };
 
 const FINGERTIP_INDICES = new Set([4, 8, 12, 16, 20]);
@@ -59,6 +59,9 @@ const FINGER_ANGLE_JOINTS: Array<{
   { finger: 'pinky', jointIndex: 18 },
 ];
 
+const TWO_PI = Math.PI * 2;
+const HAND_CONNECTIONS = HandLandmarker.HAND_CONNECTIONS;
+
 function selectHandPalette(
   hand: DetectedHandData,
   index: number
@@ -66,19 +69,6 @@ function selectHandPalette(
   if (hand.handedness === 'Left') return TURQUOISE_HAND_PALETTE;
   if (hand.handedness === 'Right') return CORAL_HAND_PALETTE;
   return index === 0 ? TURQUOISE_HAND_PALETTE : CORAL_HAND_PALETTE;
-}
-
-function toCanvasPoint(
-  landmark: NormalizedLandmark,
-  width: number,
-  height: number,
-  mirrorHorizontal: boolean
-): { x: number; y: number } {
-  const normalizedX = mirrorHorizontal ? 1 - landmark.x : landmark.x;
-  return {
-    x: normalizedX * width,
-    y: landmark.y * height,
-  };
 }
 
 function drawBadgeText(
@@ -90,24 +80,17 @@ function drawBadgeText(
   textColor: string,
   baseScale: number
 ): void {
-  ctx.save();
-  ctx.shadowBlur = 0;
-  ctx.font = `500 ${Math.round(11 * baseScale)}px "JetBrains Mono", monospace`;
-  const textMetrics = ctx.measureText(text);
   const padX = 5 * baseScale;
-  const boxW = textMetrics.width + padX * 2;
-  const boxH = 17 * baseScale;
-  const boxY = y - boxH / 2;
+  const textWidth = ctx.measureText(text).width;
+  const boxW = textWidth + padX * 2;
+  const boxH = 16 * baseScale;
+  const boxY = y - boxH * 0.5;
 
   ctx.fillStyle = bgColor;
-  ctx.beginPath();
-  ctx.roundRect(x, boxY, boxW, boxH, 4 * baseScale);
-  ctx.fill();
+  ctx.fillRect(x, boxY, boxW, boxH);
 
   ctx.fillStyle = textColor;
-  ctx.textBaseline = 'middle';
   ctx.fillText(text, x + padX, y);
-  ctx.restore();
 }
 
 export function clearLandmarkCanvas(canvas: HTMLCanvasElement): void {
@@ -116,6 +99,15 @@ export function clearLandmarkCanvas(canvas: HTMLCanvasElement): void {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
+// Reusable coordinate scratch buffer to avoid 42 object allocations per frame.
+const scratchX = new Float32Array(21);
+const scratchY = new Float32Array(21);
+
+/**
+ * High-performance Canvas 2D hand skeleton renderer.
+ * Eliminates expensive ctx.shadowBlur filters and per-landmark save/restore calls
+ * by using batched paths and two-pass soft vector halos for lag-free 60fps overlays.
+ */
 export function renderHandLandmarks(
   canvas: HTMLCanvasElement,
   videoWidth: number,
@@ -134,119 +126,105 @@ export function renderHandLandmarks(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
 
-  const nothingVisible =
-    !options.showLandmarks &&
-    !options.showConnections &&
-    !options.showPinchLines &&
-    !options.showFingerAngles &&
-    !options.showFingertipLabels;
-
-  if (nothingVisible) {
+  if (
+    hands.length === 0 ||
+    (!options.showLandmarks &&
+      !options.showConnections &&
+      !options.showPinchLines &&
+      !options.showFingerAngles &&
+      !options.showFingertipLabels)
+  ) {
     return;
   }
 
-  const baseScale = Math.max(0.75, Math.min(videoWidth, videoHeight) / 720);
-  const connections = HandLandmarker.HAND_CONNECTIONS;
+  const baseScale = Math.max(0.75, Math.min(w, h) / 720);
+  const mirror = options.mirrorHorizontal;
+  const fontSize = Math.round(10.5 * baseScale);
+  ctx.font = `500 ${fontSize}px "JetBrains Mono", monospace`;
+  ctx.textBaseline = 'middle';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   for (let hIdx = 0; hIdx < hands.length; hIdx++) {
     const hand = hands[hIdx];
     const tracked = trackedHands?.[hIdx];
     const palette = selectHandPalette(hand, hIdx);
-    const landmarks =
+    const landmarks: ReadonlyArray<NormalizedLandmark> =
       options.smoothLandmarks &&
       tracked?.smoothedLandmarks &&
       tracked.smoothedLandmarks.length === hand.landmarks.length
         ? tracked.smoothedLandmarks
         : hand.landmarks;
 
-    if (options.showConnections) {
-      ctx.save();
-      ctx.lineWidth = 1.75 * baseScale;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = palette.connectorStroke;
-      ctx.shadowColor = palette.glowColor;
-      ctx.shadowBlur = 9 * baseScale;
-
-      ctx.beginPath();
-      for (const connection of connections) {
-        const start = landmarks[connection.start];
-        const end = landmarks[connection.end];
-        if (!start || !end) continue;
-
-        const p1 = toCanvasPoint(
-          start,
-          canvas.width,
-          canvas.height,
-          options.mirrorHorizontal
-        );
-        const p2 = toCanvasPoint(
-          end,
-          canvas.width,
-          canvas.height,
-          options.mirrorHorizontal
-        );
-
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
-      }
-      ctx.stroke();
-      ctx.restore();
+    const count = Math.min(21, landmarks.length);
+    for (let i = 0; i < count; i++) {
+      const lm = landmarks[i];
+      scratchX[i] = (mirror ? 1 - lm.x : lm.x) * w;
+      scratchY[i] = lm.y * h;
     }
 
-    if (options.showPinchLines && landmarks.length >= 13) {
-      const thumbTip = toCanvasPoint(
-        landmarks[4],
-        canvas.width,
-        canvas.height,
-        options.mirrorHorizontal
-      );
-      const indexTip = toCanvasPoint(
-        landmarks[8],
-        canvas.width,
-        canvas.height,
-        options.mirrorHorizontal
-      );
-      const middleTip = toCanvasPoint(
-        landmarks[12],
-        canvas.width,
-        canvas.height,
-        options.mirrorHorizontal
-      );
+    // 1. Batched skeleton connections (fast two-pass halo + crisp core, zero shadowBlur)
+    if (options.showConnections) {
+      ctx.beginPath();
+      for (let c = 0; c < HAND_CONNECTIONS.length; c++) {
+        const conn = HAND_CONNECTIONS[c];
+        if (conn.start >= count || conn.end >= count) continue;
+        ctx.moveTo(scratchX[conn.start], scratchY[conn.start]);
+        ctx.lineTo(scratchX[conn.end], scratchY[conn.end]);
+      }
+
+      ctx.strokeStyle = palette.haloStroke;
+      ctx.lineWidth = 5.5 * baseScale;
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.connectorStroke;
+      ctx.lineWidth = 1.7 * baseScale;
+      ctx.stroke();
+    }
+
+    // 2. Pinch proximity vectors
+    if (options.showPinchLines && count >= 13) {
+      const tx = scratchX[4];
+      const ty = scratchY[4];
+      const ix = scratchX[8];
+      const iy = scratchY[8];
+      const mx = scratchX[12];
+      const my = scratchY[12];
 
       const tiPinch = tracked?.features.relationships.thumbIndexPinch;
       const tmPinch = tracked?.features.relationships.thumbMiddlePinch;
 
-      ctx.save();
-      ctx.lineCap = 'round';
-      if (tiPinch?.active) {
-        ctx.strokeStyle = palette.pinchActiveStroke;
-        ctx.shadowColor = palette.glowColor;
-        ctx.shadowBlur = 12 * baseScale;
-        ctx.lineWidth = 2.8 * baseScale;
-        ctx.setLineDash([]);
-      } else {
-        ctx.strokeStyle = palette.pinchNearStroke;
-        ctx.lineWidth = 1.4 * baseScale;
-        ctx.setLineDash([5 * baseScale, 4 * baseScale]);
-      }
       ctx.beginPath();
-      ctx.moveTo(thumbTip.x, thumbTip.y);
-      ctx.lineTo(indexTip.x, indexTip.y);
-      ctx.stroke();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(ix, iy);
+      if (tiPinch?.active) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = palette.haloStroke;
+        ctx.lineWidth = 6 * baseScale;
+        ctx.stroke();
+
+        ctx.strokeStyle = palette.pinchActiveStroke;
+        ctx.lineWidth = 2.4 * baseScale;
+        ctx.stroke();
+      } else {
+        ctx.setLineDash([4 * baseScale, 4 * baseScale]);
+        ctx.strokeStyle = palette.pinchNearStroke;
+        ctx.lineWidth = 1.2 * baseScale;
+        ctx.stroke();
+      }
 
       if (tiPinch?.active || tiPinch?.nearProximity) {
-        const midX = (thumbTip.x + indexTip.x) / 2;
-        const midY = (thumbTip.y + indexTip.y) / 2;
         drawBadgeText(
           ctx,
           tiPinch.active
             ? `PINCH ${tiPinch.normalizedDistance.toFixed(2)}`
             : tiPinch.normalizedDistance.toFixed(2),
-          midX + 6 * baseScale,
-          midY,
+          (tx + ix) * 0.5 + 6 * baseScale,
+          (ty + iy) * 0.5,
           palette.labelBg,
           palette.labelText,
           baseScale
@@ -254,95 +232,78 @@ export function renderHandLandmarks(
       }
 
       if (tmPinch?.active || tmPinch?.nearProximity) {
+        ctx.setLineDash(tmPinch.active ? [] : [4 * baseScale, 4 * baseScale]);
         ctx.strokeStyle = tmPinch.active
           ? palette.pinchActiveStroke
           : palette.pinchNearStroke;
-        ctx.lineWidth = tmPinch.active ? 2.2 * baseScale : 1.2 * baseScale;
-        ctx.setLineDash(tmPinch.active ? [] : [4 * baseScale, 4 * baseScale]);
+        ctx.lineWidth = (tmPinch.active ? 2 : 1.1) * baseScale;
         ctx.beginPath();
-        ctx.moveTo(thumbTip.x, thumbTip.y);
-        ctx.lineTo(middleTip.x, middleTip.y);
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(mx, my);
         ctx.stroke();
       }
-      ctx.restore();
+      ctx.setLineDash([]);
     }
 
+    // 3. Batched landmark dots (2 draw calls total instead of 42!)
     if (options.showLandmarks) {
-      for (let i = 0; i < landmarks.length; i++) {
-        const lm = landmarks[i];
-        const point = toCanvasPoint(
-          lm,
-          canvas.width,
-          canvas.height,
-          options.mirrorHorizontal
-        );
-        const isTip = FINGERTIP_INDICES.has(i);
-        const isWrist = i === 0;
-        const isSelected = i === options.selectedLandmarkIndex;
-        const radius =
-          (isSelected ? 4.6 : isTip || isWrist ? 3.5 : 2.6) * baseScale;
-
-        if (isSelected) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(point.x, point.y, radius + 4.5 * baseScale, 0, Math.PI * 2);
-          ctx.strokeStyle = palette.selectedRing;
-          ctx.lineWidth = 1.6 * baseScale;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        ctx.save();
-        ctx.shadowColor = palette.glowColor;
-        ctx.shadowBlur = 8 * baseScale;
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = isSelected ? '#FFFFFF' : palette.jointFill;
-        ctx.fill();
-        ctx.restore();
-
-        if (options.showIndices) {
-          drawBadgeText(
-            ctx,
-            String(i),
-            point.x + 7 * baseScale,
-            point.y,
-            palette.labelBg,
-            palette.labelText,
-            baseScale
-          );
-        }
-
-        if (options.showFingertipLabels && isTip) {
-          const tipCode = FINGERTIP_LABELS[i];
-          if (tipCode) {
-            drawBadgeText(
-              ctx,
-              tipCode,
-              point.x + (options.showIndices ? 30 * baseScale : 8 * baseScale),
-              point.y - 10 * baseScale,
-              palette.labelBg,
-              palette.labelText,
-              baseScale
-            );
-          }
-        }
+      // Halo pass
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const px = scratchX[i];
+        const py = scratchY[i];
+        const haloR =
+          (i === options.selectedLandmarkIndex
+            ? 8.5
+            : FINGERTIP_INDICES.has(i) || i === 0
+              ? 6.2
+              : 4.5) * baseScale;
+        ctx.moveTo(px + haloR, py);
+        ctx.arc(px, py, haloR, 0, TWO_PI);
       }
-    } else if (options.showFingertipLabels) {
-      for (const tipIdx of FINGERTIP_INDICES) {
-        const lm = landmarks[tipIdx];
-        if (!lm) continue;
-        const point = toCanvasPoint(
-          lm,
-          canvas.width,
-          canvas.height,
-          options.mirrorHorizontal
-        );
+      ctx.fillStyle = palette.jointHalo;
+      ctx.fill();
+
+      // Core dot pass
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        if (i === options.selectedLandmarkIndex) continue;
+        const px = scratchX[i];
+        const py = scratchY[i];
+        const r = (FINGERTIP_INDICES.has(i) || i === 0 ? 3.2 : 2.3) * baseScale;
+        ctx.moveTo(px + r, py);
+        ctx.arc(px, py, r, 0, TWO_PI);
+      }
+      ctx.fillStyle = palette.jointFill;
+      ctx.fill();
+
+      // Selected landmark highlight ring
+      const selIdx = options.selectedLandmarkIndex;
+      if (selIdx >= 0 && selIdx < count) {
+        const px = scratchX[selIdx];
+        const py = scratchY[selIdx];
+        const r = 4.2 * baseScale;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, TWO_PI);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(px, py, r + 4.2 * baseScale, 0, TWO_PI);
+        ctx.strokeStyle = palette.selectedRing;
+        ctx.lineWidth = 1.5 * baseScale;
+        ctx.stroke();
+      }
+    }
+
+    // 4. Optional index & tip badges
+    if (options.showIndices && options.showLandmarks) {
+      for (let i = 0; i < count; i++) {
         drawBadgeText(
           ctx,
-          FINGERTIP_LABELS[tipIdx],
-          point.x + 8 * baseScale,
-          point.y,
+          String(i),
+          scratchX[i] + 7 * baseScale,
+          scratchY[i],
           palette.labelBg,
           palette.labelText,
           baseScale
@@ -350,23 +311,35 @@ export function renderHandLandmarks(
       }
     }
 
-    if (options.showFingerAngles && tracked?.features.valid) {
-      for (const { finger, jointIndex } of FINGER_ANGLE_JOINTS) {
-        const lm = landmarks[jointIndex];
-        const angleDeg = tracked.features.fingers[finger].angles.pipOrIpAngleDeg;
-        if (!lm || angleDeg === null) continue;
-
-        const point = toCanvasPoint(
-          lm,
-          canvas.width,
-          canvas.height,
-          options.mirrorHorizontal
+    if (options.showFingertipLabels) {
+      for (const tipIdx of FINGERTIP_INDICES) {
+        if (tipIdx >= count) continue;
+        const code = FINGERTIP_LABELS[tipIdx];
+        if (!code) continue;
+        drawBadgeText(
+          ctx,
+          code,
+          scratchX[tipIdx] + (options.showIndices && options.showLandmarks ? 28 * baseScale : 8 * baseScale),
+          scratchY[tipIdx] - (options.showLandmarks ? 10 * baseScale : 0),
+          palette.labelBg,
+          palette.labelText,
+          baseScale
         );
+      }
+    }
+
+    // 5. Optional joint angle badges
+    if (options.showFingerAngles && tracked?.features.valid) {
+      for (let j = 0; j < FINGER_ANGLE_JOINTS.length; j++) {
+        const { finger, jointIndex } = FINGER_ANGLE_JOINTS[j];
+        if (jointIndex >= count) continue;
+        const angleDeg = tracked.features.fingers[finger].angles.pipOrIpAngleDeg;
+        if (angleDeg === null) continue;
         drawBadgeText(
           ctx,
           `${Math.round(angleDeg)}°`,
-          point.x - 36 * baseScale,
-          point.y,
+          scratchX[jointIndex] - 34 * baseScale,
+          scratchY[jointIndex],
           palette.labelBg,
           '#F3F5F8',
           baseScale

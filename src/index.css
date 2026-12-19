@@ -3,6 +3,7 @@
 @theme {
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Cormorant Garamond", Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -12,26 +13,47 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #0b0d11;
+    background-color: #07090e;
     color: #f3f5f8;
+    overflow: hidden;
   }
 
-  /* Custom sleek scrollbar for dark glass HUD drawers */
+  /* Sleek low-overhead scrollbar for HUD sidebars and drawers */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
 
   ::-webkit-scrollbar-track {
-    background: rgba(255, 255, 255, 0.03);
+    background: transparent;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.14);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(79, 255, 176, 0.35);
+    background: rgba(46, 230, 184, 0.4);
+  }
+}
+
+/* Isolate live diagnostic panels and floating labels from full-page layout/paint invalidation */
+.perf-isolate {
+  contain: layout style paint;
+}
+
+.gpu-layer {
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

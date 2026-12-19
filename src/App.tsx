@@ -19,7 +19,7 @@ import type { OverlayRenderOptions } from './types/vision';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<HudViewTab>('live');
-  const [showDebugPanel, setShowDebugPanel] = useState(true);
+  const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [renderOptions, setRenderOptions] = useState<OverlayRenderOptions>({
     showLandmarks: true,

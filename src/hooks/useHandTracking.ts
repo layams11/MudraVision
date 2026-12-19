@@ -44,7 +44,7 @@ const INITIAL_ZOOM: CameraZoomCapabilities = {
   current: 1,
 };
 
-const UI_THROTTLE_MS = 65;
+const UI_THROTTLE_MS = 150;
 
 export interface FrameProcessedPayload {
   hands: DetectedHandData[];

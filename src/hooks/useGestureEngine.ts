@@ -16,7 +16,7 @@ import type {
 } from '../types/handFeatures';
 import type { FrameProcessedPayload } from './useHandTracking';
 
-const GESTURE_UI_THROTTLE_MS = 65;
+const GESTURE_UI_THROTTLE_MS = 125;
 
 export interface MudraPracticeState {
   targetMudraId: SupportedMudraId;
@@ -220,25 +220,50 @@ export function useGestureEngine(): UseGestureEngineReturn {
           setSelectedHandId(output.trackedHands[0].handId);
         }
 
-        setTestingState((prev) => ({
-          targetGesture: prev.targetGesture,
-          isMatching: isMatchingNow,
-          holdDurationMs,
-          confirmedSuccess: prev.confirmedSuccess || confirmedSuccess,
-          confirmedAtIso:
-            confirmedAtIso ??
-            (confirmedSuccess ? prev.confirmedAtIso : null),
-        }));
+        setTestingState((prev) => {
+          const nextConfirmed = prev.confirmedSuccess || confirmedSuccess;
+          const nextAtIso =
+            confirmedAtIso ?? (confirmedSuccess ? prev.confirmedAtIso : null);
+          const roundedHold = Math.round(holdDurationMs / 25) * 25;
+          if (
+            prev.isMatching === isMatchingNow &&
+            prev.confirmedSuccess === nextConfirmed &&
+            prev.confirmedAtIso === nextAtIso &&
+            Math.round(prev.holdDurationMs / 25) * 25 === roundedHold
+          ) {
+            return prev;
+          }
+          return {
+            targetGesture: prev.targetGesture,
+            isMatching: isMatchingNow,
+            holdDurationMs,
+            confirmedSuccess: nextConfirmed,
+            confirmedAtIso: nextAtIso,
+          };
+        });
 
-        setPracticeState((prev) => ({
-          targetMudraId: prev.targetMudraId,
-          isMatching: isPracticeMatching,
-          holdDurationMs: practiceHoldMs,
-          confirmedSuccess: prev.confirmedSuccess || practiceConfirmed,
-          confirmedAtIso:
+        setPracticeState((prev) => {
+          const nextConfirmed = prev.confirmedSuccess || practiceConfirmed;
+          const nextAtIso =
             practiceConfirmedAtIso ??
-            (practiceConfirmed ? prev.confirmedAtIso : null),
-        }));
+            (practiceConfirmed ? prev.confirmedAtIso : null);
+          const roundedHold = Math.round(practiceHoldMs / 25) * 25;
+          if (
+            prev.isMatching === isPracticeMatching &&
+            prev.confirmedSuccess === nextConfirmed &&
+            prev.confirmedAtIso === nextAtIso &&
+            Math.round(prev.holdDurationMs / 25) * 25 === roundedHold
+          ) {
+            return prev;
+          }
+          return {
+            targetMudraId: prev.targetMudraId,
+            isMatching: isPracticeMatching,
+            holdDurationMs: practiceHoldMs,
+            confirmedSuccess: nextConfirmed,
+            confirmedAtIso: nextAtIso,
+          };
+        });
       }
 
       return output.trackedHands;
