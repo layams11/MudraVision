@@ -12,9 +12,10 @@ import {
   disposeHandLandmarker,
   initializeHandLandmarker,
 } from '../vision/handLandmarkerService';
+import { FrameThrottleController } from '../vision/dirtyRect';
 import {
   clearLandmarkCanvas,
-  renderHandLandmarks,
+  OffloadedLandmarkRenderer,
 } from '../vision/landmarkRenderer';
 import type { TrackedHandState } from '../types/handFeatures';
 import type {
@@ -90,6 +91,21 @@ export function useHandTracking(
   const landmarkerRef = useRef<HandLandmarker | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafIdRef = useRef<number | null>(null);
+  const optionsRafIdRef = useRef<number | null>(null);
+  const rendererRef = useRef<OffloadedLandmarkRenderer | null>(null);
+  const throttleRef = useRef<FrameThrottleController | null>(null);
+  if (!rendererRef.current) {
+    rendererRef.current = new OffloadedLandmarkRenderer();
+  }
+  if (!throttleRef.current) {
+    throttleRef.current = new FrameThrottleController({
+      minIntervalMs: 1000 / 60,
+      maxIntervalMs: 100,
+      targetBudgetRatio: 0.65,
+      emaAlpha: 0.25,
+    });
+  }
+
   const isTrackingRef = useRef<boolean>(false);
   const isStartingCameraRef = useRef<boolean>(false);
   const isInitializingModelRef = useRef<boolean>(false);
@@ -126,23 +142,42 @@ export function useHandTracking(
     useState<CameraZoomCapabilities>(INITIAL_ZOOM);
   const [metrics, setMetrics] = useState<VisionRuntimeMetrics>(INITIAL_METRICS);
 
-  // Keep render options synced in ref so RAF loop reads fresh toggles without restarting.
+  // Coalesce overlay toggle redraws to at most one rAF tick.
   useEffect(() => {
     renderOptionsRef.current = renderOptions;
     if (
-      isTrackingRef.current &&
-      canvasRef.current &&
-      lastDimensionsRef.current.width > 0
+      !isTrackingRef.current ||
+      !canvasRef.current ||
+      lastDimensionsRef.current.width <= 0
     ) {
-      renderHandLandmarks(
-        canvasRef.current,
+      return;
+    }
+
+    if (optionsRafIdRef.current !== null) {
+      cancelAnimationFrame(optionsRafIdRef.current);
+    }
+
+    optionsRafIdRef.current = requestAnimationFrame(() => {
+      optionsRafIdRef.current = null;
+      const canvas = canvasRef.current;
+      const renderer = rendererRef.current;
+      if (
+        !canvas ||
+        !renderer ||
+        !isTrackingRef.current ||
+        lastDimensionsRef.current.width <= 0
+      ) {
+        return;
+      }
+      renderer.render(
+        canvas,
         lastDimensionsRef.current.width,
         lastDimensionsRef.current.height,
         lastHandsRef.current,
-        renderOptions,
+        renderOptionsRef.current,
         lastTrackedHandsRef.current
       );
-    }
+    });
   }, [renderOptions]);
 
   const loadModel = useCallback(async () => {
@@ -185,6 +220,11 @@ export function useHandTracking(
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
     }
+    if (optionsRafIdRef.current !== null) {
+      cancelAnimationFrame(optionsRafIdRef.current);
+      optionsRafIdRef.current = null;
+    }
+    throttleRef.current?.reset();
     frameTimestampsRef.current = [];
     lastVideoTimeRef.current = -1;
     lastHandsRef.current = [];
@@ -199,7 +239,11 @@ export function useHandTracking(
     isStartingCameraRef.current = false;
 
     if (canvasRef.current) {
-      clearLandmarkCanvas(canvasRef.current);
+      if (rendererRef.current) {
+        rendererRef.current.clear(canvasRef.current);
+      } else {
+        clearLandmarkCanvas(canvasRef.current);
+      }
     }
 
     callbacksRef.current?.onCameraStopped?.();
@@ -211,8 +255,20 @@ export function useHandTracking(
     }
   }, [stopLoop]);
 
-  const runDetectionLoop = useCallback(() => {
+  const runDetectionLoop = useCallback((rafNowMs: number) => {
     if (!isTrackingRef.current || !isMountedRef.current) {
+      return;
+    }
+
+    const isHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const throttle = throttleRef.current;
+
+    if (isHidden) {
+      throttle?.shouldProcess(rafNowMs, true);
+      if (isTrackingRef.current) {
+        rafIdRef.current = requestAnimationFrame(runDetectionLoop);
+      }
       return;
     }
 
@@ -226,109 +282,113 @@ export function useHandTracking(
       landmarker &&
       video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
       video.videoWidth > 0 &&
-      video.videoHeight > 0
+      video.videoHeight > 0 &&
+      video.currentTime !== lastVideoTimeRef.current &&
+      (!throttle || throttle.shouldProcess(rafNowMs, false))
     ) {
-      if (video.currentTime !== lastVideoTimeRef.current) {
-        lastVideoTimeRef.current = video.currentTime;
+      lastVideoTimeRef.current = video.currentTime;
 
-        const nowMs = performance.now();
-        const frameTimestampMs =
-          nowMs > lastTimestampMsRef.current
-            ? nowMs
-            : lastTimestampMsRef.current + 0.01;
-        lastTimestampMsRef.current = frameTimestampMs;
+      const nowMs = performance.now();
+      const frameTimestampMs =
+        nowMs > lastTimestampMsRef.current
+          ? nowMs
+          : lastTimestampMsRef.current + 0.01;
+      lastTimestampMsRef.current = frameTimestampMs;
 
-        const inferStart = performance.now();
-        const result = landmarker.detectForVideo(video, frameTimestampMs);
-        const inferenceTimeMs = performance.now() - inferStart;
+      const inferStart = performance.now();
+      const result = landmarker.detectForVideo(video, frameTimestampMs);
+      const inferenceTimeMs = performance.now() - inferStart;
 
-        const inferEnd = performance.now();
-        frameTimestampsRef.current.push(inferEnd);
-        const cutoff = inferEnd - 1000;
-        while (
-          frameTimestampsRef.current.length > 0 &&
-          frameTimestampsRef.current[0] < cutoff
-        ) {
-          frameTimestampsRef.current.shift();
+      const inferEnd = performance.now();
+      frameTimestampsRef.current.push(inferEnd);
+      const cutoff = inferEnd - 1000;
+      while (
+        frameTimestampsRef.current.length > 0 &&
+        frameTimestampsRef.current[0] < cutoff
+      ) {
+        frameTimestampsRef.current.shift();
+      }
+
+      let processingFps = 0;
+      if (frameTimestampsRef.current.length >= 2) {
+        const spanMs =
+          frameTimestampsRef.current[frameTimestampsRef.current.length - 1] -
+          frameTimestampsRef.current[0];
+        if (spanMs > 0) {
+          processingFps =
+            ((frameTimestampsRef.current.length - 1) / spanMs) * 1000;
         }
+      } else if (frameTimestampsRef.current.length === 1) {
+        processingFps = 1;
+      }
 
-        let processingFps = 0;
-        if (frameTimestampsRef.current.length >= 2) {
-          const spanMs =
-            frameTimestampsRef.current[frameTimestampsRef.current.length - 1] -
-            frameTimestampsRef.current[0];
-          if (spanMs > 0) {
-            processingFps =
-              ((frameTimestampsRef.current.length - 1) / spanMs) * 1000;
-          }
-        } else if (frameTimestampsRef.current.length === 1) {
-          processingFps = 1;
+      const hands: DetectedHandData[] = result.landmarks.map(
+        (landmarks, index) => {
+          const category = result.handedness?.[index]?.[0];
+          const rawName = category?.categoryName ?? 'Unknown';
+          const handedness =
+            rawName === 'Left' || rawName === 'Right' ? rawName : 'Unknown';
+          const confidence = category?.score ?? 0;
+          const worldLandmarks = result.worldLandmarks?.[index] ?? [];
+
+          return {
+            handIndex: index,
+            handedness,
+            confidence,
+            landmarks,
+            worldLandmarks,
+          };
         }
+      );
 
-        const hands: DetectedHandData[] = result.landmarks.map(
-          (landmarks, index) => {
-            const category = result.handedness?.[index]?.[0];
-            const rawName = category?.categoryName ?? 'Unknown';
-            const handedness =
-              rawName === 'Left' || rawName === 'Right' ? rawName : 'Unknown';
-            const confidence = category?.score ?? 0;
-            const worldLandmarks = result.worldLandmarks?.[index] ?? [];
+      const trackedHands = callbacksRef.current?.onFrameProcessed?.({
+        hands,
+        timestampMs: frameTimestampMs,
+        processingFps,
+        inferenceTimeMs,
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        smoothLandmarks: renderOptionsRef.current.smoothLandmarks,
+      });
 
-            return {
-              handIndex: index,
-              handedness,
-              confidence,
-              landmarks,
-              worldLandmarks,
-            };
-          }
-        );
+      lastHandsRef.current = hands;
+      lastTrackedHandsRef.current = trackedHands;
+      lastDimensionsRef.current = {
+        width: video.videoWidth,
+        height: video.videoHeight,
+      };
 
-        const trackedHands = callbacksRef.current?.onFrameProcessed?.({
-          hands,
-          timestampMs: frameTimestampMs,
-          processingFps,
-          inferenceTimeMs,
-          videoWidth: video.videoWidth,
-          videoHeight: video.videoHeight,
-          smoothLandmarks: renderOptionsRef.current.smoothLandmarks,
-        });
-
-        lastHandsRef.current = hands;
-        lastTrackedHandsRef.current = trackedHands;
-        lastDimensionsRef.current = {
-          width: video.videoWidth,
-          height: video.videoHeight,
-        };
-
-        renderHandLandmarks(
+      const renderSubmitMs =
+        rendererRef.current?.render(
           canvas,
           video.videoWidth,
           video.videoHeight,
           hands,
           renderOptionsRef.current,
           trackedHands
-        );
+        ) ?? 0;
 
-        // Throttle React state updates for telemetry (~15Hz) unless hand count changes.
-        const handCountChanged =
-          hands.length !== lastReportedHandCountRef.current;
-        if (
-          handCountChanged ||
-          inferEnd - lastUiSyncMsRef.current >= UI_THROTTLE_MS
-        ) {
-          lastUiSyncMsRef.current = inferEnd;
-          lastReportedHandCountRef.current = hands.length;
-          setMetrics({
-            processingFps,
-            inferenceTimeMs,
-            frameTimestampMs,
-            videoWidth: video.videoWidth,
-            videoHeight: video.videoHeight,
-            detectedHandCount: hands.length,
-            hands,
-          });
-        }
+      // Feed total main-thread cost into adaptive rAF throttling to prevent drops.
+      throttle?.recordFrameCost(inferenceTimeMs + renderSubmitMs);
+
+      // Throttle React state updates for telemetry unless hand count changes.
+      const handCountChanged =
+        hands.length !== lastReportedHandCountRef.current;
+      if (
+        handCountChanged ||
+        inferEnd - lastUiSyncMsRef.current >= UI_THROTTLE_MS
+      ) {
+        lastUiSyncMsRef.current = inferEnd;
+        lastReportedHandCountRef.current = hands.length;
+        setMetrics({
+          processingFps,
+          inferenceTimeMs,
+          frameTimestampMs,
+          videoWidth: video.videoWidth,
+          videoHeight: video.videoHeight,
+          detectedHandCount: hands.length,
+          hands,
+        });
       }
     }
 
@@ -370,12 +430,17 @@ export function useHandTracking(
         return;
       }
 
+      if (canvasRef.current && rendererRef.current) {
+        rendererRef.current.attach(canvasRef.current);
+      }
+
       streamRef.current = stream;
       lastDimensionsRef.current = { width, height };
       lastVideoTimeRef.current = -1;
       lastUiSyncMsRef.current = 0;
       lastReportedHandCountRef.current = 0;
       frameTimestampsRef.current = [];
+      throttleRef.current?.reset();
       isTrackingRef.current = true;
 
       setZoomCapabilities(readTrackZoomCapabilities(stream));
@@ -434,6 +499,7 @@ export function useHandTracking(
     return () => {
       isMountedRef.current = false;
       stopLoop();
+      rendererRef.current?.detach();
       stopWebcamStream(streamRef.current, videoRef.current);
       streamRef.current = null;
       disposeHandLandmarker(landmarkerRef.current);

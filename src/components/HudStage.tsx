@@ -144,17 +144,33 @@ export function HudStage({
     const el = stageRef.current;
     if (!el) return;
 
-    const updateSize = () => {
-      setStageSize({
-        width: el.clientWidth || window.innerWidth,
-        height: el.clientHeight || window.innerHeight,
-      });
+    let resizeRafId: number | null = null;
+    const commitSize = () => {
+      resizeRafId = null;
+      const nextWidth = el.clientWidth || window.innerWidth;
+      const nextHeight = el.clientHeight || window.innerHeight;
+      setStageSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight }
+      );
     };
-    updateSize();
 
-    const observer = new ResizeObserver(updateSize);
+    const scheduleSize = () => {
+      if (resizeRafId !== null) return;
+      resizeRafId = requestAnimationFrame(commitSize);
+    };
+
+    commitSize();
+
+    const observer = new ResizeObserver(scheduleSize);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (resizeRafId !== null) {
+        cancelAnimationFrame(resizeRafId);
+      }
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -230,7 +246,7 @@ export function HudStage({
         />
         <canvas
           ref={canvasRef}
-          className="pointer-events-none absolute inset-0 h-full w-full"
+          className="gpu-layer pointer-events-none absolute inset-0 h-full w-full"
         />
       </div>
 
