@@ -51,6 +51,7 @@ export default function App() {
     stopCamera,
     setHardwareZoom,
     retryModelLoad,
+    getLatestFrame,
   } = useHandTracking(renderOptions, {
     onFrameProcessed: gestureEngine.processFrame,
     onCameraStopped: gestureEngine.resetEngine,
@@ -197,6 +198,7 @@ export default function App() {
       onStartCamera={startCamera}
       onStopCamera={stopCamera}
       onRetryModelLoad={retryModelLoad}
+      getLatestFrame={getLatestFrame}
       drawerContent={drawerContent}
     />
   );

@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  Aperture,
   Camera,
   CheckCircle2,
   Compass,
@@ -48,9 +49,15 @@ import type {
 } from '../types/vision';
 import type { CameraZoomCapabilities } from '../vision/cameraManager';
 import { computeDisplayedVideoRect } from '../vision/videoFraming';
+import {
+  freezeVideoFrame,
+  type SnapshotFrameSource,
+  type SnapshotRenderSettings,
+} from '../vision/snapshotExporter';
 import { FloatingMudraLabels } from './FloatingMudraLabels';
 import { MudraDebugOverlay } from './MudraDebugOverlay';
 import { MudraIllustration } from './MudraIllustration';
+import { SnapshotModal } from './SnapshotModal';
 
 export type HudViewTab = 'live' | 'practice' | 'library' | 'settings';
 
@@ -86,6 +93,12 @@ interface HudStageProps {
   onStartCamera: () => void;
   onStopCamera: () => void;
   onRetryModelLoad: () => void;
+  getLatestFrame: () => {
+    hands: VisionRuntimeMetrics['hands'];
+    trackedHands: TrackedHandState[];
+    videoWidth: number;
+    videoHeight: number;
+  };
   drawerContent: ReactNode;
 }
 
@@ -125,6 +138,7 @@ export function HudStage({
   onStartCamera,
   onStopCamera,
   onRetryModelLoad,
+  getLatestFrame,
   drawerContent,
 }: HudStageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -133,6 +147,9 @@ export function HudStage({
     height: 720,
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [snapshotSource, setSnapshotSource] =
+    useState<SnapshotFrameSource | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
 
   const isCameraActive = cameraStatus === 'active';
   const isRequesting = cameraStatus === 'requesting';
@@ -195,15 +212,85 @@ export function HudStage({
     }
   }, []);
 
+  const handleCaptureSnapshot = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !isCameraActive) return;
+
+    const frameCanvas = freezeVideoFrame(video);
+    if (!frameCanvas) {
+      setSnapshotError('Wait for a live video frame before capturing.');
+      setTimeout(() => setSnapshotError(null), 2200);
+      return;
+    }
+
+    const latest = getLatestFrame();
+
+    setSnapshotError(null);
+    setSnapshotSource({
+      frameCanvas,
+      videoWidth: frameCanvas.width,
+      videoHeight: frameCanvas.height,
+      capturedAt: new Date(),
+      metrics,
+      computeDelegate,
+      hands: latest.hands,
+      trackedHands: latest.trackedHands,
+      renderOptions,
+      engineConfig: config,
+    });
+  }, [
+    videoRef,
+    isCameraActive,
+    getLatestFrame,
+    metrics,
+    computeDelegate,
+    renderOptions,
+    config,
+  ]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && activeTab !== 'live') {
+      if (e.key === 'Escape' && !snapshotSource && activeTab !== 'live') {
         onChangeTab('live');
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (
+        (e.key === 's' || e.key === 'S') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        tag !== 'INPUT' &&
+        tag !== 'TEXTAREA' &&
+        tag !== 'SELECT' &&
+        isCameraActive &&
+        activeTab === 'live' &&
+        !snapshotSource
+      ) {
+        e.preventDefault();
+        handleCaptureSnapshot();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, onChangeTab]);
+  }, [
+    activeTab,
+    onChangeTab,
+    isCameraActive,
+    snapshotSource,
+    handleCaptureSnapshot,
+  ]);
+
+  const initialSnapshotSettings: SnapshotRenderSettings = {
+    scale: 2,
+    includeTelemetryOverlay: true,
+    includeHandSkeleton: true,
+    includeJointAngles: renderOptions.showFingerAngles,
+    includeIndices: renderOptions.showIndices,
+    includeTipLabels: renderOptions.showFingertipLabels,
+    includePinchLines: renderOptions.showPinchLines,
+  };
 
   const videoW = metrics.videoWidth > 0 ? metrics.videoWidth : 1280;
   const videoH = metrics.videoHeight > 0 ? metrics.videoHeight : 720;
@@ -357,6 +444,19 @@ export function HudStage({
 
           {/* Right Quick Stage Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5">
+            {isCameraActive && (
+              <button
+                type="button"
+                onClick={handleCaptureSnapshot}
+                title="Capture high-resolution research snapshot (S)"
+                aria-label="Capture research snapshot"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#2EE6B8]/40 bg-[#0A0D13]/92 px-2.5 text-xs font-medium text-[#2EE6B8] transition-colors duration-150 hover:bg-[#2EE6B8]/14 cursor-pointer"
+              >
+                <Aperture className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Snapshot</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -852,6 +952,27 @@ export function HudStage({
           })}
         </div>
       </footer>
+
+      {snapshotError && (
+        <div
+          role="status"
+          className="fixed top-28 right-6 z-40 rounded-md border border-[#FF7A59]/50 bg-[#0A0D13]/95 px-3 py-2 text-xs text-[#FFD8CC]"
+        >
+          {snapshotError}
+        </div>
+      )}
+
+      {snapshotSource && (
+        <SnapshotModal
+          source={snapshotSource}
+          initialSettings={initialSnapshotSettings}
+          onClose={() => setSnapshotSource(null)}
+          onRetake={() => {
+            setSnapshotSource(null);
+            requestAnimationFrame(() => handleCaptureSnapshot());
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -79,6 +79,12 @@ export interface UseHandTrackingReturn {
   stopCamera: () => void;
   setHardwareZoom: (zoomValue: number) => Promise<void>;
   retryModelLoad: () => Promise<void>;
+  getLatestFrame: () => {
+    hands: DetectedHandData[];
+    trackedHands: TrackedHandState[];
+    videoWidth: number;
+    videoHeight: number;
+  };
 }
 
 export function useHandTracking(
@@ -492,6 +498,16 @@ export function useHandTracking(
     await loadModel();
   }, [loadModel]);
 
+  const getLatestFrame = useCallback(
+    () => ({
+      hands: lastHandsRef.current,
+      trackedHands: lastTrackedHandsRef.current ?? [],
+      videoWidth: lastDimensionsRef.current.width,
+      videoHeight: lastDimensionsRef.current.height,
+    }),
+    []
+  );
+
   useEffect(() => {
     isMountedRef.current = true;
     void loadModel();
@@ -522,5 +538,6 @@ export function useHandTracking(
     stopCamera,
     setHardwareZoom,
     retryModelLoad,
+    getLatestFrame,
   };
 }
