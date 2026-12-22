@@ -1,4 +1,22 @@
-import { CheckCircle2, RotateCcw } from 'lucide-react';
+import {
+  Bell,
+  CheckCircle2,
+  Minus,
+  Music,
+  Play,
+  Plus,
+  RotateCcw,
+  Square,
+  Volume2,
+} from 'lucide-react';
+import {
+  getBeatAccentLevel,
+  MAX_BPM,
+  MIN_BPM,
+  TALA_MAP,
+  TALA_PRESETS,
+} from '../audio/rhythmAudioEngine';
+import type { UsePracticeAudioReturn } from '../hooks/usePracticeAudio';
 import type { MudraPracticeState } from '../hooks/useGestureEngine';
 import {
   LIVE_SUPPORTED_MUDRAS,
@@ -16,6 +34,7 @@ interface MudraPracticePanelProps {
   hand: TrackedHandState | null;
   config: GestureEngineConfig;
   practiceState: MudraPracticeState;
+  audio?: UsePracticeAudioReturn;
   onSelectTargetMudra: (mudraId: SupportedMudraId) => void;
   onResetConfirmation: () => void;
 }
@@ -32,6 +51,7 @@ export function MudraPracticePanel({
   hand,
   config,
   practiceState,
+  audio,
   onSelectTargetMudra,
   onResetConfirmation,
 }: MudraPracticePanelProps) {
@@ -206,6 +226,225 @@ export function MudraPracticePanel({
           </div>
         )}
       </div>
+
+      {/* Rhythmic Tala Metronome & Pitch Feedback Card */}
+      {audio && (
+        <div className="rounded-xl border border-white/10 bg-[#111620] p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#2EE6B8]">
+                Laya &amp; Shruti Audio Guidance
+              </p>
+              <h4 className="mt-0.5 text-sm font-semibold text-[#F3F5F8]">
+                Rhythmic Tala Metronome &amp; Pitch Feedback
+              </h4>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={audio.toggleMetronome}
+                aria-pressed={audio.metronomeEnabled}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  audio.metronomeEnabled
+                    ? 'border-[#2EE6B8] bg-[#2EE6B8] text-[#06120F]'
+                    : 'border-[#2EE6B8]/45 bg-[#2EE6B8]/12 text-[#2EE6B8] hover:bg-[#2EE6B8]/20'
+                }`}
+              >
+                {audio.metronomeEnabled ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Stop Beat</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Start Beat</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={audio.togglePitchFeedback}
+                aria-pressed={audio.pitchFeedbackEnabled}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                  audio.pitchFeedbackEnabled
+                    ? 'border-[#FF7A59]/60 bg-[#FF7A59]/18 text-[#FFD8CC]'
+                    : 'border-white/12 bg-[#0A0D13] text-[#CBD5E1] hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  Pitch Tone{audio.pitchFeedbackEnabled ? ' On' : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={audio.toggleChime}
+                aria-pressed={audio.chimeEnabled}
+                title="Play bell chord when hold completes"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                  audio.chimeEnabled
+                    ? 'border-white/25 bg-white/[0.08] text-[#F3F5F8]'
+                    : 'border-white/10 bg-[#0A0D13] text-[#7D8798] hover:text-[#CBD5E1]'
+                }`}
+              >
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Chime</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Tala Cycle Selector & Beat Visualizer */}
+          <div className="mt-4 grid grid-cols-1 gap-4 border-t border-white/10 pt-4 lg:grid-cols-[1fr_auto]">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {TALA_PRESETS.map((tala) => {
+                  const active = audio.talaId === tala.id;
+                  return (
+                    <button
+                      key={tala.id}
+                      type="button"
+                      onClick={() => audio.setTalaId(tala.id)}
+                      aria-pressed={active}
+                      className={`h-7 rounded border px-2.5 font-mono text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#2EE6B8]/55 bg-[#2EE6B8]/14 text-[#2EE6B8]'
+                          : 'border-white/10 bg-[#0A0D13] text-[#94A3B8] hover:text-[#F3F5F8]'
+                      }`}
+                    >
+                      {tala.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Beat Indicator Bars */}
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: audio.totalBeats }).map((_, idx) => {
+                  const accent = getBeatAccentLevel(audio.talaId, idx);
+                  const isCurrent = audio.metronomeEnabled && audio.currentBeat === idx;
+                  const heightClass =
+                    accent === 'samam'
+                      ? 'h-8'
+                      : accent === 'accent'
+                        ? 'h-6'
+                        : 'h-4';
+                  const colorClass = isCurrent
+                    ? accent === 'samam'
+                      ? 'bg-[#2EE6B8]'
+                      : accent === 'accent'
+                        ? 'bg-[#FF7A59]'
+                        : 'bg-[#E2E8F0]'
+                    : accent === 'samam'
+                      ? 'bg-[#2EE6B8]/25'
+                      : accent === 'accent'
+                        ? 'bg-[#FF7A59]/22'
+                        : 'bg-white/12';
+
+                  return (
+                    <div
+                      key={idx}
+                      className="flex flex-1 flex-col items-center gap-1"
+                    >
+                      <div className="flex h-8 w-full items-end">
+                        <div
+                          className={`w-full rounded-sm transition-colors duration-75 ${heightClass} ${colorClass}`}
+                        />
+                      </div>
+                      <span
+                        className={`font-mono text-[9px] tabular-nums ${
+                          isCurrent ? 'text-[#F3F5F8] font-semibold' : 'text-[#6B7688]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-[#7D8798]">
+                {TALA_MAP[audio.talaId].name}: {TALA_MAP[audio.talaId].description}
+                {audio.pitchFeedbackEnabled && (
+                  <>
+                    {' '}
+                    · Live tone:{' '}
+                    <span className="font-mono text-[#FF7A59]">
+                      {audio.currentPitchHz !== null
+                        ? `${audio.currentSvara} (${audio.currentPitchHz.toFixed(0)} Hz)`
+                        : 'Show hand to hear pitch'}
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+
+            {/* Tempo & Volume Sliders */}
+            <div className="flex flex-col justify-between gap-3 rounded-lg border border-white/8 bg-[#0A0D13] p-3 lg:w-60">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#94A3B8]">Tempo</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => audio.setBpm(audio.bpm - 4)}
+                      aria-label="Decrease tempo"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-white/10 text-[#CBD5E1] hover:bg-white/10 cursor-pointer"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="w-16 text-center font-mono text-xs font-semibold tabular-nums text-[#F3F5F8]">
+                      {audio.bpm} BPM
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => audio.setBpm(audio.bpm + 4)}
+                      aria-label="Increase tempo"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-white/10 text-[#CBD5E1] hover:bg-white/10 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={MIN_BPM}
+                  max={MAX_BPM}
+                  step={1}
+                  value={audio.bpm}
+                  onChange={(e) => audio.setBpm(Number(e.target.value))}
+                  aria-label="Metronome tempo in BPM"
+                  className="w-full accent-[#2EE6B8] cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[#94A3B8]">
+                    <Volume2 className="h-3 w-3" aria-hidden="true" />
+                    Volume
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[#CBD5E1]">
+                    {Math.round(audio.volume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={audio.volume}
+                  onChange={(e) => audio.setVolume(Number(e.target.value))}
+                  aria-label="Audio feedback volume"
+                  className="w-full accent-[#2EE6B8] cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

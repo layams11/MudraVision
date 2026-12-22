@@ -6,6 +6,11 @@ import {
   validateGestureConfig,
 } from '../gestures/gestureConfig';
 import { GestureEngine } from '../gestures/gestureEngine';
+import {
+  createEmptyAnalyticsSnapshot,
+  SessionAnalyticsTracker,
+  type SessionAnalyticsSnapshot,
+} from '../gestures/sessionAnalytics';
 import type { AsamyutaMudraId, SupportedMudraId } from '../mudras/asamyutaCatalog';
 import type {
   GestureEngineConfig,
@@ -17,6 +22,7 @@ import type {
 import type { FrameProcessedPayload } from './useHandTracking';
 
 const GESTURE_UI_THROTTLE_MS = 125;
+const ANALYTICS_UI_THROTTLE_MS = 500;
 
 export interface MudraPracticeState {
   targetMudraId: SupportedMudraId;
@@ -35,8 +41,10 @@ export interface UseGestureEngineReturn {
   configErrors: string[];
   testingState: GestureTestingState;
   practiceState: MudraPracticeState;
+  analytics: SessionAnalyticsSnapshot;
   processFrame: (payload: FrameProcessedPayload) => TrackedHandState[];
   resetEngine: () => void;
+  resetAnalytics: () => void;
   clearEvents: () => void;
   setSelectedHandId: (handId: string | null) => void;
   updateConfig: (patch: Partial<GestureEngineConfig>) => {
@@ -52,6 +60,9 @@ export interface UseGestureEngineReturn {
 
 export function useGestureEngine(): UseGestureEngineReturn {
   const engineRef = useRef<GestureEngine>(new GestureEngine());
+  const analyticsTrackerRef = useRef<SessionAnalyticsTracker>(
+    new SessionAnalyticsTracker()
+  );
 
   const [config, setConfig] = useState<GestureEngineConfig>(() =>
     loadSavedGestureConfig()
@@ -66,6 +77,9 @@ export function useGestureEngine(): UseGestureEngineReturn {
   selectedHandIdRef.current = selectedHandId;
 
   const [events, setEvents] = useState<GestureEvent[]>([]);
+  const [analytics, setAnalytics] = useState<SessionAnalyticsSnapshot>(() =>
+    createEmptyAnalyticsSnapshot()
+  );
 
   const [testingState, setTestingState] = useState<GestureTestingState>({
     targetGesture: 'open_palm',
@@ -96,6 +110,7 @@ export function useGestureEngine(): UseGestureEngineReturn {
   const practiceMatchStartMsRef = useRef<number | null>(null);
   const practiceConfirmedRef = useRef<boolean>(false);
   const lastUiSyncMsRef = useRef<number>(0);
+  const lastAnalyticsSyncMsRef = useRef<number>(0);
   const lastHandCountRef = useRef<number>(0);
   const lastPrimaryStableGestureRef = useRef<GestureId>('unknown');
   const lastPrimaryStableMudraRef = useRef<AsamyutaMudraId>('unknown');
@@ -109,13 +124,19 @@ export function useGestureEngine(): UseGestureEngineReturn {
         { smoothLandmarks: payload.smoothLandmarks }
       );
 
-      // Determine inspected hand for Practice / Testing Mode
+      // Determine inspected hand for Practice / Testing / Analytics
       const inspectedHand =
         output.trackedHands.find(
           (h) => h.handId === selectedHandIdRef.current
         ) ??
         output.trackedHands[0] ??
         null;
+
+      analyticsTrackerRef.current.recordFrame(
+        inspectedHand,
+        payload.timestampMs,
+        payload.processingFps
+      );
 
       const target = testingTargetRef.current;
       const isMatchingNow =
@@ -266,6 +287,14 @@ export function useGestureEngine(): UseGestureEngineReturn {
         });
       }
 
+      if (
+        stableChanged ||
+        now - lastAnalyticsSyncMsRef.current >= ANALYTICS_UI_THROTTLE_MS
+      ) {
+        lastAnalyticsSyncMsRef.current = now;
+        setAnalytics(analyticsTrackerRef.current.getSnapshot());
+      }
+
       return output.trackedHands;
     },
     []
@@ -297,6 +326,12 @@ export function useGestureEngine(): UseGestureEngineReturn {
       confirmedSuccess: false,
       confirmedAtIso: null,
     }));
+  }, []);
+
+  const resetAnalytics = useCallback(() => {
+    analyticsTrackerRef.current.reset();
+    lastAnalyticsSyncMsRef.current = 0;
+    setAnalytics(createEmptyAnalyticsSnapshot());
   }, []);
 
   const clearEvents = useCallback(() => {
@@ -400,8 +435,10 @@ export function useGestureEngine(): UseGestureEngineReturn {
     configErrors,
     testingState,
     practiceState,
+    analytics,
     processFrame,
     resetEngine,
+    resetAnalytics,
     clearEvents,
     setSelectedHandId,
     updateConfig,

@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { BookOpen, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   ASAMYUTA_MUDRAS,
@@ -6,15 +6,18 @@ import {
   type SupportedMudraId,
 } from '../mudras/asamyutaCatalog';
 import { MudraIllustration } from './MudraIllustration';
+import type { ReferenceCategoryFilter } from './MudraReferenceModal';
 
 interface MudraLibraryPanelProps {
   activeMudraId: AsamyutaMudraId | null;
   onPracticeMudra: (mudraId: SupportedMudraId) => void;
+  onOpenReference?: (mudraId?: string | null, filter?: ReferenceCategoryFilter) => void;
 }
 
 export function MudraLibraryPanel({
   activeMudraId,
   onPracticeMudra,
+  onOpenReference,
 }: MudraLibraryPanelProps) {
   const [query, setQuery] = useState('');
 
@@ -42,19 +45,41 @@ export function MudraLibraryPanel({
           </h3>
         </div>
 
-        <label className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#9AA4B2]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter mudras or meanings..."
-            className="min-h-[36px] w-60 rounded-lg border border-white/15 bg-black/40 pl-8 pr-3 text-xs text-[#F3F5F8] placeholder:text-[#9AA4B2] focus:border-[#32F5C8]/60 focus:outline-none"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenReference && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenReference(null, 'samyuta')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#FF7A59]/40 bg-[#FF7A59]/10 px-3 text-xs font-medium text-[#FFD8CC] transition-colors hover:bg-[#FF7A59]/20 cursor-pointer"
+              >
+                <span>Samyuta (12)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenReference(null, 'all')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#2EE6B8]/45 bg-[#2EE6B8]/12 px-3 text-xs font-semibold text-[#2EE6B8] transition-colors hover:bg-[#2EE6B8]/22 cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reference Gallery</span>
+              </button>
+            </>
+          )}
+
+          <label className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#9AA4B2]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter mudras or meanings..."
+              className="min-h-[36px] w-56 rounded-lg border border-white/15 bg-black/40 pl-8 pr-3 text-xs text-[#F3F5F8] placeholder:text-[#9AA4B2] focus:border-[#32F5C8]/60 focus:outline-none"
+            />
+          </label>
+        </div>
       </div>
 
       {filteredMudras.length === 0 ? (
@@ -110,7 +135,7 @@ export function MudraLibraryPanel({
                   </p>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5">
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
                   <span
                     className={`text-[10px] font-medium uppercase tracking-[0.11em] ${
                       liveSupported ? 'text-[#32F5C8]' : 'text-[#9AA4B2]'
@@ -118,21 +143,28 @@ export function MudraLibraryPanel({
                   >
                     {liveSupported
                       ? 'Live Classifier'
-                      : 'Not Yet Supported Live'}
+                      : 'Reference Only'}
                   </span>
-                  {liveSupported ? (
-                    <button
-                      type="button"
-                      onClick={() => onPracticeMudra(mudra.id)}
-                      className="rounded-lg border border-[#32F5C8]/45 bg-[#32F5C8]/12 px-3 py-1 text-xs font-semibold text-[#32F5C8] transition-colors hover:bg-[#32F5C8]/22 cursor-pointer"
-                    >
-                      Practice
-                    </button>
-                  ) : (
-                    <span className="text-[10px] text-[#9AA4B2]">
-                      Reference Only
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {onOpenReference && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReference(mudra.id, 'asamyuta')}
+                        className="rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#CBD5E1] transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+                      >
+                        Guide
+                      </button>
+                    )}
+                    {liveSupported && (
+                      <button
+                        type="button"
+                        onClick={() => onPracticeMudra(mudra.id)}
+                        className="rounded-lg border border-[#32F5C8]/45 bg-[#32F5C8]/12 px-3 py-1 text-xs font-semibold text-[#32F5C8] transition-colors hover:bg-[#32F5C8]/22 cursor-pointer"
+                      >
+                        Practice
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

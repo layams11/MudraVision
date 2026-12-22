@@ -5,15 +5,21 @@
 
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { DebugInspectorPanel } from './components/DebugInspectorPanel';
 import { CalibrationPanel } from './components/GestureLab/CalibrationPanel';
 import { GestureLabSection } from './components/GestureLab/GestureLabSection';
 import { HudStage, type HudViewTab } from './components/HudStage';
 import { MudraLibraryPanel } from './components/MudraLibraryPanel';
 import { MudraPracticePanel } from './components/MudraPracticePanel';
+import {
+  MudraReferenceModal,
+  type ReferenceCategoryFilter,
+} from './components/MudraReferenceModal';
 import { SetupTroubleshootingSection } from './components/SetupTroubleshootingSection';
 import { useGestureEngine } from './hooks/useGestureEngine';
 import { useHandTracking } from './hooks/useHandTracking';
+import { usePracticeAudio } from './hooks/usePracticeAudio';
 import type { SupportedMudraId } from './mudras/asamyutaCatalog';
 import type { OverlayRenderOptions } from './types/vision';
 
@@ -21,6 +27,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<HudViewTab>('live');
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [referenceModalState, setReferenceModalState] = useState<{
+    open: boolean;
+    mudraId: string | null;
+    filter: ReferenceCategoryFilter;
+  }>({ open: false, mudraId: null, filter: 'all' });
   const [renderOptions, setRenderOptions] = useState<OverlayRenderOptions>({
     showLandmarks: true,
     showConnections: true,
@@ -57,6 +68,13 @@ export default function App() {
     onCameraStopped: gestureEngine.resetEngine,
   });
 
+  const practiceAudio = usePracticeAudio(
+    gestureEngine.practiceState,
+    gestureEngine.activeHand,
+    gestureEngine.config.stabilizationDurationMs,
+    cameraStatus === 'active'
+  );
+
   const handleUpdateRenderOptions = useCallback(
     (patch: Partial<OverlayRenderOptions>) => {
       setRenderOptions((prev) => ({ ...prev, ...patch }));
@@ -75,6 +93,17 @@ export default function App() {
     [gestureEngine]
   );
 
+  const handleOpenReference = useCallback(
+    (mudraId: string | null = null, filter: ReferenceCategoryFilter = 'all') => {
+      setReferenceModalState({ open: true, mudraId, filter });
+    },
+    []
+  );
+
+  const handleCloseReference = useCallback(() => {
+    setReferenceModalState((prev) => ({ ...prev, open: false }));
+  }, []);
+
   const handlePracticeFromLibrary = useCallback(
     (mudraId: SupportedMudraId) => {
       gestureEngine.setTargetPracticeMudra(mudraId);
@@ -90,8 +119,17 @@ export default function App() {
         hand={gestureEngine.activeHand}
         config={gestureEngine.config}
         practiceState={gestureEngine.practiceState}
+        audio={practiceAudio}
         onSelectTargetMudra={gestureEngine.setTargetPracticeMudra}
         onResetConfirmation={gestureEngine.resetPracticeConfirmation}
+      />
+    );
+  } else if (activeTab === 'analytics') {
+    drawerContent = (
+      <AnalyticsPanel
+        analytics={gestureEngine.analytics}
+        isCameraActive={cameraStatus === 'active'}
+        onReset={gestureEngine.resetAnalytics}
       />
     );
   } else if (activeTab === 'library') {
@@ -99,6 +137,7 @@ export default function App() {
       <MudraLibraryPanel
         activeMudraId={gestureEngine.activeHand?.stableMudraId ?? null}
         onPracticeMudra={handlePracticeFromLibrary}
+        onOpenReference={handleOpenReference}
       />
     );
   } else if (activeTab === 'settings') {
@@ -169,37 +208,64 @@ export default function App() {
   }
 
   return (
-    <HudStage
-      videoRef={videoRef}
-      canvasRef={canvasRef}
-      modelStatus={modelStatus}
-      modelError={modelError}
-      computeDelegate={computeDelegate}
-      cameraStatus={cameraStatus}
-      cameraError={cameraError}
-      zoomCapabilities={zoomCapabilities}
-      metrics={metrics}
-      renderOptions={renderOptions}
-      trackedHands={gestureEngine.trackedHands}
-      activeHand={gestureEngine.activeHand}
-      selectedHandId={gestureEngine.selectedHandId}
-      onSelectHandId={gestureEngine.setSelectedHandId}
-      practiceState={gestureEngine.practiceState}
-      config={gestureEngine.config}
-      onUpdateConfig={gestureEngine.updateConfig}
-      onResetConfig={gestureEngine.resetConfigToDefaults}
-      activeTab={activeTab}
-      showDebugPanel={showDebugPanel}
-      onToggleDebugPanel={() => setShowDebugPanel((prev) => !prev)}
-      onChangeTab={setActiveTab}
-      onUpdateRenderOptions={handleUpdateRenderOptions}
-      onChangeHardwareZoom={(z) => void setHardwareZoom(z)}
-      onSelectDockMudra={handleSelectDockMudra}
-      onStartCamera={startCamera}
-      onStopCamera={stopCamera}
-      onRetryModelLoad={retryModelLoad}
-      getLatestFrame={getLatestFrame}
-      drawerContent={drawerContent}
-    />
+    <>
+      <HudStage
+        videoRef={videoRef}
+        canvasRef={canvasRef}
+        modelStatus={modelStatus}
+        modelError={modelError}
+        computeDelegate={computeDelegate}
+        cameraStatus={cameraStatus}
+        cameraError={cameraError}
+        zoomCapabilities={zoomCapabilities}
+        metrics={metrics}
+        renderOptions={renderOptions}
+        trackedHands={gestureEngine.trackedHands}
+        activeHand={gestureEngine.activeHand}
+        selectedHandId={gestureEngine.selectedHandId}
+        onSelectHandId={gestureEngine.setSelectedHandId}
+        practiceState={gestureEngine.practiceState}
+        config={gestureEngine.config}
+        onUpdateConfig={gestureEngine.updateConfig}
+        onResetConfig={gestureEngine.resetConfigToDefaults}
+        activeTab={activeTab}
+        showDebugPanel={showDebugPanel}
+        onToggleDebugPanel={() => setShowDebugPanel((prev) => !prev)}
+        onChangeTab={setActiveTab}
+        onUpdateRenderOptions={handleUpdateRenderOptions}
+        onChangeHardwareZoom={(z) => void setHardwareZoom(z)}
+        onSelectDockMudra={handleSelectDockMudra}
+        onStartCamera={startCamera}
+        onStopCamera={stopCamera}
+        onRetryModelLoad={retryModelLoad}
+        onOpenReferenceGallery={() => handleOpenReference(null, 'all')}
+        audioBadge={
+          practiceAudio.isAnyAudioActive
+            ? {
+                label: practiceAudio.metronomeEnabled
+                  ? `${practiceAudio.bpm} BPM`
+                  : practiceAudio.currentSvara !== '—'
+                    ? `Tone · ${practiceAudio.currentSvara}`
+                    : 'Tone On',
+                isSamam:
+                  practiceAudio.metronomeEnabled &&
+                  practiceAudio.currentBeat === 0,
+                onMute: practiceAudio.muteAll,
+              }
+            : null
+        }
+        getLatestFrame={getLatestFrame}
+        drawerContent={drawerContent}
+      />
+
+      {referenceModalState.open && (
+        <MudraReferenceModal
+          initialMudraId={referenceModalState.mudraId}
+          initialFilter={referenceModalState.filter}
+          onClose={handleCloseReference}
+          onPracticeMudra={handlePracticeFromLibrary}
+        />
+      )}
+    </>
   );
 }

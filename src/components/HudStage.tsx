@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   Aperture,
+  BookOpen,
   Camera,
   CheckCircle2,
   Compass,
@@ -19,6 +20,7 @@ import {
   Square,
   Tag,
   VideoOff,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -59,7 +61,12 @@ import { MudraDebugOverlay } from './MudraDebugOverlay';
 import { MudraIllustration } from './MudraIllustration';
 import { SnapshotModal } from './SnapshotModal';
 
-export type HudViewTab = 'live' | 'practice' | 'library' | 'settings';
+export type HudViewTab =
+  | 'live'
+  | 'practice'
+  | 'analytics'
+  | 'library'
+  | 'settings';
 
 interface HudStageProps {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -93,6 +100,12 @@ interface HudStageProps {
   onStartCamera: () => void;
   onStopCamera: () => void;
   onRetryModelLoad: () => void;
+  onOpenReferenceGallery: () => void;
+  audioBadge?: {
+    label: string;
+    isSamam: boolean;
+    onMute: () => void;
+  } | null;
   getLatestFrame: () => {
     hands: VisionRuntimeMetrics['hands'];
     trackedHands: TrackedHandState[];
@@ -105,6 +118,7 @@ interface HudStageProps {
 const NAV_ITEMS: Array<[HudViewTab, string]> = [
   ['live', 'Live'],
   ['practice', 'Practice'],
+  ['analytics', 'Analytics'],
   ['library', 'Library'],
   ['settings', 'Settings'],
 ];
@@ -138,6 +152,8 @@ export function HudStage({
   onStartCamera,
   onStopCamera,
   onRetryModelLoad,
+  onOpenReferenceGallery,
+  audioBadge,
   getLatestFrame,
   drawerContent,
 }: HudStageProps) {
@@ -444,6 +460,34 @@ export function HudStage({
 
           {/* Right Quick Stage Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5">
+            {audioBadge && (
+              <button
+                type="button"
+                onClick={audioBadge.onMute}
+                title="Mute rhythm / pitch audio feedback"
+                aria-label="Mute rhythm and pitch audio feedback"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 cursor-pointer ${
+                  audioBadge.isSamam
+                    ? 'border-[#2EE6B8] bg-[#2EE6B8]/18 text-[#2EE6B8]'
+                    : 'border-[#FF7A59]/50 bg-[#0A0D13]/92 text-[#FFD8CC] hover:bg-[#FF7A59]/18'
+                }`}
+              >
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{audioBadge.label}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenReferenceGallery}
+              title="Open visual reference gallery & shlokas"
+              aria-label="Open visual reference gallery"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/10 bg-[#0A0D13]/88 px-2.5 text-xs font-medium text-[#CBD5E1] transition-colors duration-150 hover:border-[#2EE6B8]/40 hover:text-[#2EE6B8] cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Reference</span>
+            </button>
+
             {isCameraActive && (
               <button
                 type="button"
@@ -651,9 +695,11 @@ export function HudStage({
                 <span className="font-medium text-[#E2E8F0]">
                   {activeTab === 'practice'
                     ? 'Practice Mode'
-                    : activeTab === 'library'
-                      ? 'Mudra Library'
-                      : 'Settings & Diagnostics'}
+                    : activeTab === 'analytics'
+                      ? 'Analytics Summary'
+                      : activeTab === 'library'
+                        ? 'Mudra Library'
+                        : 'Settings & Diagnostics'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>Live tracking stays active behind this panel</span>
