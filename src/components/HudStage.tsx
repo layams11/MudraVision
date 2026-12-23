@@ -38,6 +38,7 @@ import {
   MUDRA_MAP,
   type SupportedMudraId,
 } from '../mudras/asamyutaCatalog';
+import type { CustomMudraEvaluation } from '../mudras/customMudraTemplates';
 import type {
   GestureEngineConfig,
   TrackedHandState,
@@ -66,6 +67,7 @@ export type HudViewTab =
   | 'practice'
   | 'analytics'
   | 'library'
+  | 'custom'
   | 'settings';
 
 interface HudStageProps {
@@ -106,6 +108,7 @@ interface HudStageProps {
     isSamam: boolean;
     onMute: () => void;
   } | null;
+  customMatchesByHandId?: Record<string, CustomMudraEvaluation>;
   getLatestFrame: () => {
     hands: VisionRuntimeMetrics['hands'];
     trackedHands: TrackedHandState[];
@@ -120,6 +123,7 @@ const NAV_ITEMS: Array<[HudViewTab, string]> = [
   ['practice', 'Practice'],
   ['analytics', 'Analytics'],
   ['library', 'Library'],
+  ['custom', 'Custom'],
   ['settings', 'Settings'],
 ];
 
@@ -154,6 +158,7 @@ export function HudStage({
   onRetryModelLoad,
   onOpenReferenceGallery,
   audioBadge,
+  customMatchesByHandId,
   getLatestFrame,
   drawerContent,
 }: HudStageProps) {
@@ -668,6 +673,7 @@ export function HudStage({
           stageSize={stageSize}
           videoRect={videoRect}
           mirrorHorizontal={renderOptions.mirrorHorizontal}
+          customMatchesByHandId={customMatchesByHandId}
         />
       )}
 
@@ -699,7 +705,9 @@ export function HudStage({
                       ? 'Analytics Summary'
                       : activeTab === 'library'
                         ? 'Mudra Library'
-                        : 'Settings & Diagnostics'}
+                        : activeTab === 'custom'
+                          ? 'Custom Mudra Recorder'
+                          : 'Settings & Diagnostics'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>Live tracking stays active behind this panel</span>

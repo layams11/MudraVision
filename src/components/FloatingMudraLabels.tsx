@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import type { CustomMudraEvaluation } from '../mudras/customMudraTemplates';
 import type { TrackedHandState } from '../types/handFeatures';
 import {
   projectNormalizedLandmarkToStage,
@@ -10,6 +11,7 @@ interface FloatingMudraLabelsProps {
   stageSize: { width: number; height: number };
   videoRect: DisplayedVideoRect;
   mirrorHorizontal: boolean;
+  customMatchesByHandId?: Record<string, CustomMudraEvaluation>;
 }
 
 interface LabelPlacement {
@@ -22,6 +24,8 @@ interface LabelPlacement {
   sanskrit: string;
   usage: string;
   isKnown: boolean;
+  isCustom: boolean;
+  secondaryCustomLabel: string | null;
 }
 
 const LABEL_WIDTH = 248;
@@ -32,6 +36,7 @@ export const FloatingMudraLabels = memo(function FloatingMudraLabels({
   stageSize,
   videoRect,
   mirrorHorizontal,
+  customMatchesByHandId,
 }: FloatingMudraLabelsProps) {
   if (
     trackedHands.length === 0 ||
@@ -97,12 +102,25 @@ export const FloatingMudraLabels = memo(function FloatingMudraLabels({
           ? '#2EE6B8'
           : '#FF7A59';
 
-    const isKnown = hand.stableMudraId !== 'unknown';
-    const name = isKnown ? hand.stableMudraName : 'Unknown Mudra';
-    const sanskrit = isKnown ? hand.stableMudraSanskrit : 'Unrecognized posture';
-    const usage = isKnown
+    const customMatch = customMatchesByHandId?.[hand.handId] ?? null;
+    const isCoreKnown = hand.stableMudraId !== 'unknown';
+    const isCustomPrimary = !isCoreKnown && customMatch !== null;
+    const isKnown = isCoreKnown || isCustomPrimary;
+    const name = isCoreKnown
+      ? hand.stableMudraName
+      : isCustomPrimary
+        ? customMatch.name
+        : 'Unknown Mudra';
+    const sanskrit = isCoreKnown
+      ? hand.stableMudraSanskrit
+      : isCustomPrimary
+        ? customMatch.sanskrit || 'Custom template'
+        : 'Unrecognized posture';
+    const usage = isCoreKnown
       ? hand.stableMudraUsage
-      : 'Form Pataka, Tripataka, Ardhapataka, Mushti, Shikhara, or Suchi.';
+      : isCustomPrimary
+        ? `Angle/pinch match ${Math.round(customMatch.overallScore * 100)}% (angles ${Math.round(customMatch.angleScore * 100)}% · pinch ${Math.round(customMatch.distanceScore * 100)}%)`
+        : 'Form Pataka, Tripataka, Ardhapataka, Mushti, Shikhara, or Suchi.';
 
     return {
       handId: hand.handId,
@@ -115,6 +133,11 @@ export const FloatingMudraLabels = memo(function FloatingMudraLabels({
       sanskrit,
       usage,
       isKnown,
+      isCustom: isCustomPrimary,
+      secondaryCustomLabel:
+        isCoreKnown && customMatch
+          ? `Custom: ${customMatch.name} (${Math.round(customMatch.overallScore * 100)}%)`
+          : null,
     };
   });
 
@@ -147,7 +170,11 @@ export const FloatingMudraLabels = memo(function FloatingMudraLabels({
           <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
             <span style={{ color: item.accentHex }}>{item.handednessLabel}</span>
             <span className="text-[#8B95A5]">
-              {item.isKnown ? 'Recognized' : 'Hold steady'}
+              {item.isCustom
+                ? 'Custom'
+                : item.isKnown
+                  ? 'Recognized'
+                  : 'Hold steady'}
             </span>
           </div>
 
@@ -165,6 +192,12 @@ export const FloatingMudraLabels = memo(function FloatingMudraLabels({
           <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#94A3B8]">
             {item.usage}
           </p>
+
+          {item.secondaryCustomLabel && (
+            <p className="mt-1 truncate font-mono text-[10px] text-[#2EE6B8]">
+              {item.secondaryCustomLabel}
+            </p>
+          )}
         </div>
       ))}
     </div>

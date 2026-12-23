@@ -6,6 +6,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { CustomMudraRecorderPanel } from './components/CustomMudraRecorderPanel';
 import { DebugInspectorPanel } from './components/DebugInspectorPanel';
 import { CalibrationPanel } from './components/GestureLab/CalibrationPanel';
 import { GestureLabSection } from './components/GestureLab/GestureLabSection';
@@ -17,6 +18,7 @@ import {
   type ReferenceCategoryFilter,
 } from './components/MudraReferenceModal';
 import { SetupTroubleshootingSection } from './components/SetupTroubleshootingSection';
+import { useCustomMudras } from './hooks/useCustomMudras';
 import { useGestureEngine } from './hooks/useGestureEngine';
 import { useHandTracking } from './hooks/useHandTracking';
 import { usePracticeAudio } from './hooks/usePracticeAudio';
@@ -73,6 +75,13 @@ export default function App() {
     gestureEngine.activeHand,
     gestureEngine.config.stabilizationDurationMs,
     cameraStatus === 'active'
+  );
+
+  const customMudras = useCustomMudras(
+    gestureEngine.trackedHands,
+    gestureEngine.activeHand,
+    gestureEngine.selectedHandId,
+    getLatestFrame
   );
 
   const handleUpdateRenderOptions = useCallback(
@@ -138,6 +147,14 @@ export default function App() {
         activeMudraId={gestureEngine.activeHand?.stableMudraId ?? null}
         onPracticeMudra={handlePracticeFromLibrary}
         onOpenReference={handleOpenReference}
+      />
+    );
+  } else if (activeTab === 'custom') {
+    drawerContent = (
+      <CustomMudraRecorderPanel
+        activeHand={gestureEngine.activeHand}
+        isCameraActive={cameraStatus === 'active'}
+        customMudras={customMudras}
       />
     );
   } else if (activeTab === 'settings') {
@@ -254,6 +271,7 @@ export default function App() {
               }
             : null
         }
+        customMatchesByHandId={customMudras.bestMatchesByHandId}
         getLatestFrame={getLatestFrame}
         drawerContent={drawerContent}
       />
